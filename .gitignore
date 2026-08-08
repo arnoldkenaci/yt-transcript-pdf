@@ -1,0 +1,15 @@
+node_modules/
+dist/
+data/*.db
+data/*.db-shm
+data/*.db-wal
+data/pdfs/
+*.local
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log
+
+# Local Netlify folder
+.netlify

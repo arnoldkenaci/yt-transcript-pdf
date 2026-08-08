@@ -1,0 +1,25 @@
+{
+  "name": "yt-transcript-pdf",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "netlify dev",
+    "dev:web": "npm run dev --workspace web",
+    "build": "npm run build --workspace web && npm run build --workspace server && tsc -p netlify/tsconfig.json",
+    "test": "npm run test --workspace server",
+    "create-user": "npm run create-user --workspace server --",
+    "db:migrate": "npm run db:migrate --workspace server"
+  },
+  "devDependencies": {
+    "netlify-cli": "^27.1.1",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
