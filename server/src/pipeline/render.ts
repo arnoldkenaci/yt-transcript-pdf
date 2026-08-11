@@ -98,13 +98,16 @@ const FOOTER_TEMPLATE = `
   </div>`;
 
 /**
- * Netlify Functions set NETLIFY=true at build and runtime — a stable,
- * Netlify-native signal (unlike AWS_LAMBDA_FUNCTION_NAME, which happens to
- * be set because Functions run on Lambda, but is an implementation detail
- * Netlify could change).
+ * NETLIFY=true is a build-time-only variable — Netlify docs confirm it (and
+ * everything else except URL) is unset in the actual function runtime, so
+ * this always fell through to the local-dev branch in production, crashing
+ * with "Could not find Chrome" since the full puppeteer package isn't
+ * bundled there. AWS_LAMBDA_FUNCTION_NAME is an implementation detail
+ * Netlify could change, but it's confirmed present at runtime (Netlify
+ * Functions currently run on Lambda) and there's no documented alternative.
  */
 async function launchBrowser(): Promise<Browser> {
-  if (process.env.NETLIFY === "true") {
+  if (process.env.AWS_LAMBDA_FUNCTION_NAME) {
     const [{ default: puppeteer }, { default: chromium }] = await Promise.all([
       import("puppeteer-core"),
       import("@sparticuz/chromium-min"),
