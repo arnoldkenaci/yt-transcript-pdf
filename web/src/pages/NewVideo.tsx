@@ -5,7 +5,7 @@ import { ApiError, api } from "../lib/api";
 
 export function NewVideo() {
   const [url, setUrl] = useState("");
-  const [language, setLanguage] = useState("en");
+  const [language, setLanguage] = useState("sq");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
