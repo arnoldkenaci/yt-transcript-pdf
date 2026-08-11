@@ -13,7 +13,7 @@ export default asyncHandler(async (req) => {
   if (!userId) return fail(401, "not_authenticated");
 
   const id = new URL(req.url).searchParams.get("id");
-  if (!id) return fail(400, "invalid_request");
+  if (!id) return fail(400, "invalid_request", { debugUrl: req.url });
 
   const job = await jobs.findForUser(id, userId);
   if (!job) return fail(404, "not_found");
