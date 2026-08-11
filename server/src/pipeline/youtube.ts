@@ -17,9 +17,9 @@ const USER_AGENT =
 // Netlify's), so requests are routed through a residential proxy when configured.
 const proxyAgent = process.env.PROXY_URL ? new ProxyAgent(process.env.PROXY_URL) : undefined;
 
-async function fetchWithUserAgent(url: string): Promise<Response> {
+async function fetchWithUserAgent(url: string, userAgent: string = USER_AGENT): Promise<Response> {
   return fetch(url, {
-    headers: { "User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9" },
+    headers: { "User-Agent": userAgent, "Accept-Language": "en-US,en;q=0.9" },
     ...(proxyAgent ? { dispatcher: proxyAgent } : {}),
   });
 }
@@ -123,6 +123,40 @@ async function fetchPlayerResponse(videoId: string): Promise<PlayerResponse> {
   return player;
 }
 
+// Public browser API key used by YouTube's own web client for unauthenticated
+// InnerTube requests — not a secret, just a routing key.
+const INNERTUBE_API_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
+
+// The default WEB client (used by fetchPlayerResponse's page scrape above)
+// returns caption baseUrls that respond HTTP 200 with an empty body for
+// auto-generated tracks — YouTube enforces a PoToken there that a bare
+// fetch() can't supply. The TV (Cobalt) client isn't subject to that
+// enforcement, so caption tracks/content are fetched through it instead.
+// Context/UA sourced from yt-dlp's INNERTUBE_CLIENTS['tv'], which is the one
+// client yt-dlp doesn't attach a PO token policy to.
+const TV_CLIENT_CONTEXT = { clientName: "TVHTML5", clientVersion: "7.20260707.07.00" };
+const TV_USER_AGENT =
+  "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
+
+async function fetchPlayerResponseTv(videoId: string): Promise<PlayerResponse> {
+  const res = await fetch(`https://www.youtube.com/youtubei/v1/player?key=${INNERTUBE_API_KEY}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "User-Agent": TV_USER_AGENT },
+    body: JSON.stringify({ videoId, context: { client: TV_CLIENT_CONTEXT } }),
+    ...(proxyAgent ? { dispatcher: proxyAgent } : {}),
+  });
+  if (!res.ok) throw new Error(`youtube: innertube player request failed (${res.status})`);
+
+  const player = (await res.json()) as PlayerResponse;
+  const status = player.playabilityStatus?.status;
+  if (status && status !== "OK") {
+    const reason = player.playabilityStatus?.reason;
+    throw new Error(`youtube: video is not playable (${status}${reason ? `: ${reason}` : ""})`);
+  }
+
+  return player;
+}
+
 export async function fetchMetadata(url: string): Promise<VideoMetadata> {
   const player = await fetchPlayerResponse(extractVideoId(url));
   const details = player.videoDetails;
@@ -146,7 +180,7 @@ export interface CaptionTrack {
 }
 
 export async function listCaptionTracks(url: string): Promise<CaptionTrack[]> {
-  const player = await fetchPlayerResponse(extractVideoId(url));
+  const player = await fetchPlayerResponseTv(extractVideoId(url));
   const tracks = player.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? [];
   return tracks.map((t) => ({ language: t.languageCode, kind: t.kind === "asr" ? "auto" : "manual" }));
 }
@@ -162,7 +196,7 @@ export class CaptionsUnavailableError extends Error {}
 
 /** Fetches captions for `lang` (preferring manual over auto) and returns the raw VTT text. */
 export async function fetchCaptionsVtt(url: string, lang: string): Promise<string> {
-  const player = await fetchPlayerResponse(extractVideoId(url));
+  const player = await fetchPlayerResponseTv(extractVideoId(url));
   const tracks = player.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? [];
 
   const track =
@@ -171,7 +205,9 @@ export async function fetchCaptionsVtt(url: string, lang: string): Promise<strin
     throw new CaptionsUnavailableError(`no captions available for language "${lang}"`);
   }
 
-  const res = await fetchWithUserAgent(`${track.baseUrl}&fmt=vtt`);
+  // baseUrl is signed/scoped for the TV client that requested it, so the
+  // matching TV user agent is used here too rather than the desktop one.
+  const res = await fetchWithUserAgent(`${track.baseUrl}&fmt=vtt`, TV_USER_AGENT);
   if (!res.ok) throw new Error(`youtube: failed to fetch captions (${res.status})`);
   return res.text();
 }
