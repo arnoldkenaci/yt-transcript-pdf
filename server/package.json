@@ -12,13 +12,13 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.68.0",
-    "@sparticuz/chromium-min": "^131.0.1",
+    "@sparticuz/chromium-min": "^149.0.0",
     "@supabase/supabase-js": "^2.47.10",
     "bcryptjs": "^2.4.3",
     "drizzle-orm": "^0.36.4",
     "openai": "^4.104.0",
     "postgres": "^3.4.5",
-    "puppeteer-core": "^23.11.1",
+    "puppeteer-core": "^25.6.0",
     "undici": "^6.21.0",
     "zod": "^3.24.1"
   },
@@ -26,7 +26,7 @@
     "@netlify/functions": "^3.0.0",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^22.10.5",
-    "puppeteer": "^23.11.1",
+    "puppeteer": "^25.6.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"

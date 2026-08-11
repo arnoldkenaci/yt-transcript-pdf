@@ -2,10 +2,13 @@ import type { Browser } from "puppeteer-core";
 import type { RenderedChapter, VideoMetadata } from "./types.js";
 
 // The chromium-min pack matching the installed @sparticuz/chromium-min
-// version (server/package.json) — bump both together. Override via env if
-// self-hosting the pack instead of using Sparticuz's GitHub release.
+// version (server/package.json) — bump both together. Netlify Functions run
+// on x64 Lambda (confirmed via process.arch); packs for v141+ are split by
+// architecture, unlike the single generic .tar older releases shipped.
+// Override via env if self-hosting the pack instead of using Sparticuz's
+// GitHub release.
 const DEFAULT_CHROMIUM_PACK_URL =
-  "https://github.com/Sparticuz/chromium/releases/download/v131.0.1/chromium-v131.0.1-pack.tar";
+  "https://github.com/Sparticuz/chromium/releases/download/v149.0.0/chromium-v149.0.0-pack.x64.tar";
 
 function escapeHtml(s: string): string {
   return s
@@ -113,11 +116,12 @@ async function launchBrowser(): Promise<Browser> {
       import("@sparticuz/chromium-min"),
     ]);
     const packUrl = process.env.CHROMIUM_PACK_URL || DEFAULT_CHROMIUM_PACK_URL;
+    // v149's chromium-min dropped defaultViewport/headless from its exported
+    // API (only args/executablePath remain) — headless is set directly.
     return puppeteer.launch({
       args: chromium.args,
-      defaultViewport: chromium.defaultViewport,
       executablePath: await chromium.executablePath(packUrl),
-      headless: chromium.headless,
+      headless: true,
     });
   }
 
