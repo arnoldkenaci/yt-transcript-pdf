@@ -1,3 +1,4 @@
+import { ProxyAgent } from "undici";
 import type { VideoMetadata } from "./types.js";
 
 /**
@@ -12,8 +13,15 @@ import type { VideoMetadata } from "./types.js";
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
+// YouTube blocks requests from most datacenter/serverless IP ranges (including
+// Netlify's), so requests are routed through a residential proxy when configured.
+const proxyAgent = process.env.PROXY_URL ? new ProxyAgent(process.env.PROXY_URL) : undefined;
+
 async function fetchWithUserAgent(url: string): Promise<Response> {
-  return fetch(url, { headers: { "User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9" } });
+  return fetch(url, {
+    headers: { "User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9" },
+    ...(proxyAgent ? { dispatcher: proxyAgent } : {}),
+  });
 }
 
 function extractVideoId(url: string): string {
