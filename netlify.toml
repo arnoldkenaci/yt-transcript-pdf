@@ -33,13 +33,13 @@
   status = 200
 
 [[redirects]]
-  from = "/api/videos/:id/pdf"
-  to = "/.netlify/functions/videos-id-pdf?id=:id"
+  from = "/api/videos/*/pdf"
+  to = "/.netlify/functions/videos-id-pdf?id=:splat"
   status = 200
 
 [[redirects]]
-  from = "/api/videos/:id"
-  to = "/.netlify/functions/videos-id?id=:id"
+  from = "/api/videos/*"
+  to = "/.netlify/functions/videos-id?id=:splat"
   status = 200
 
 [[redirects]]
