@@ -13,7 +13,12 @@ export default asyncHandler(async (req) => {
   const userId = requireAuth(req);
   if (!userId) return fail(401, "not_authenticated");
 
-  const id = new URL(req.url).searchParams.get("id");
+  // Redirect-target query-string substitution (?id=:splat) isn't reflected
+  // in req.url for these Request/Response-based functions — req.url is the
+  // original request URL (".../videos/:id/pdf"), so the id is the second-to-
+  // last path segment.
+  const segments = new URL(req.url).pathname.split("/").filter(Boolean);
+  const id = segments.at(-2);
   if (!id) return fail(400, "invalid_request");
 
   const job = await jobs.findForUser(id, userId);

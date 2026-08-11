@@ -34,12 +34,12 @@
 
 [[redirects]]
   from = "/api/videos/*/pdf"
-  to = "/.netlify/functions/videos-id-pdf?id=:splat"
+  to = "/.netlify/functions/videos-id-pdf"
   status = 200
 
 [[redirects]]
   from = "/api/videos/*"
-  to = "/.netlify/functions/videos-id?id=:splat"
+  to = "/.netlify/functions/videos-id"
   status = 200
 
 [[redirects]]
