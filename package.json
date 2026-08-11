@@ -15,6 +15,9 @@
     "create-user": "npm run create-user --workspace server --",
     "db:migrate": "npm run db:migrate --workspace server"
   },
+  "dependencies": {
+    "undici": "^6.21.0"
+  },
   "devDependencies": {
     "netlify-cli": "^27.1.1",
     "typescript": "^5.7.2"
