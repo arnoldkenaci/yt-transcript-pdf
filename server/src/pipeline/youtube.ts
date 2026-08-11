@@ -1,5 +1,13 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdtemp, readdir, readFile, rm, writeFile, chmod as chmodFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { ProxyAgent } from "undici";
 import type { VideoMetadata } from "./types.js";
+
+const execFileAsync = promisify(execFile);
 
 /**
  * Replaces shelling out to yt-dlp: fetches the YouTube watch page directly
@@ -123,40 +131,6 @@ async function fetchPlayerResponse(videoId: string): Promise<PlayerResponse> {
   return player;
 }
 
-// Public browser API key used by YouTube's own web client for unauthenticated
-// InnerTube requests — not a secret, just a routing key.
-const INNERTUBE_API_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
-
-// The default WEB client (used by fetchPlayerResponse's page scrape above)
-// returns caption baseUrls that respond HTTP 200 with an empty body for
-// auto-generated tracks — YouTube enforces a PoToken there that a bare
-// fetch() can't supply. The TV (Cobalt) client isn't subject to that
-// enforcement, so caption tracks/content are fetched through it instead.
-// Context/UA sourced from yt-dlp's INNERTUBE_CLIENTS['tv'], which is the one
-// client yt-dlp doesn't attach a PO token policy to.
-const TV_CLIENT_CONTEXT = { clientName: "TVHTML5", clientVersion: "7.20260707.07.00" };
-const TV_USER_AGENT =
-  "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
-
-async function fetchPlayerResponseTv(videoId: string): Promise<PlayerResponse> {
-  const res = await fetch(`https://www.youtube.com/youtubei/v1/player?key=${INNERTUBE_API_KEY}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "User-Agent": TV_USER_AGENT },
-    body: JSON.stringify({ videoId, context: { client: TV_CLIENT_CONTEXT } }),
-    ...(proxyAgent ? { dispatcher: proxyAgent } : {}),
-  });
-  if (!res.ok) throw new Error(`youtube: innertube player request failed (${res.status})`);
-
-  const player = (await res.json()) as PlayerResponse;
-  const status = player.playabilityStatus?.status;
-  if (status && status !== "OK") {
-    const reason = player.playabilityStatus?.reason;
-    throw new Error(`youtube: video is not playable (${status}${reason ? `: ${reason}` : ""})`);
-  }
-
-  return player;
-}
-
 export async function fetchMetadata(url: string): Promise<VideoMetadata> {
   const player = await fetchPlayerResponse(extractVideoId(url));
   const details = player.videoDetails;
@@ -179,10 +153,81 @@ export interface CaptionTrack {
   kind: "manual" | "auto";
 }
 
+/**
+ * Caption tracks/content are fetched via a real yt-dlp binary rather than a
+ * hand-rolled request, unlike metadata above. The default WEB client (as
+ * used by fetchPlayerResponse) returns caption URLs that respond HTTP 200
+ * with an empty body for auto-generated tracks — YouTube enforces anti-bot
+ * checks there that a bare fetch() can't clear, and hand-rolling an
+ * alternate InnerTube client request (tried and reverted) wasn't convincing
+ * enough either. yt-dlp constructs a genuinely complete client request
+ * (proper session context, matched headers) that clears it reliably, which
+ * this project's own yt-dlp-based sibling service (reel-creator) also
+ * depends on for the same reason.
+ *
+ * Pinned to a specific release rather than "latest" so a yt-dlp update can't
+ * silently change behavior underneath a deployed function — bump
+ * deliberately, re-validating against a real video first.
+ */
+const YTDLP_VERSION = "2026.07.04";
+const DEFAULT_YTDLP_BINARY_URL = `https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp_linux`;
+const YTDLP_PATH = join(tmpdir(), "yt-dlp");
+
+// Matches this project's own reel-creator service's validated combo — falls
+// through clients until one returns real caption data instead of an empty
+// PoToken-gated response.
+const YTDLP_EXTRACTOR_ARGS = "youtube:player_client=default,tv_embedded,web_safari";
+
+/**
+ * Downloads the yt-dlp standalone binary into /tmp on first use, mirroring
+ * the lazy-fetch-at-cold-start pattern already used for the Chromium pack in
+ * render.ts — keeps the deployed function bundle small. Cached across warm
+ * invocations of the same execution environment.
+ */
+async function ensureYtDlpBinary(): Promise<string> {
+  if (existsSync(YTDLP_PATH)) return YTDLP_PATH;
+
+  const binaryUrl = process.env.YTDLP_BINARY_URL || DEFAULT_YTDLP_BINARY_URL;
+  const res = await fetch(binaryUrl);
+  if (!res.ok) throw new Error(`yt-dlp: failed to download binary (${res.status})`);
+
+  await writeFile(YTDLP_PATH, new Uint8Array(await res.arrayBuffer()));
+  await chmodFile(YTDLP_PATH, 0o755);
+  return YTDLP_PATH;
+}
+
+function ytDlpCommonArgs(): string[] {
+  const args = ["--extractor-args", YTDLP_EXTRACTOR_ARGS, "--no-warnings"];
+  if (process.env.PROXY_URL) args.push("--proxy", process.env.PROXY_URL);
+  return args;
+}
+
+interface YtDlpInfo {
+  subtitles?: Record<string, unknown>;
+  automatic_captions?: Record<string, unknown>;
+}
+
 export async function listCaptionTracks(url: string): Promise<CaptionTrack[]> {
-  const player = await fetchPlayerResponseTv(extractVideoId(url));
-  const tracks = player.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? [];
-  return tracks.map((t) => ({ language: t.languageCode, kind: t.kind === "asr" ? "auto" : "manual" }));
+  const bin = await ensureYtDlpBinary();
+  const { stdout } = await execFileAsync(
+    bin,
+    ["--dump-json", "--skip-download", ...ytDlpCommonArgs(), url],
+    { maxBuffer: 32 * 1024 * 1024 },
+  );
+  const info = JSON.parse(stdout) as YtDlpInfo;
+
+  const manual = Object.keys(info.subtitles ?? {});
+  // automatic_captions also lists ~150 auto-*translated* pseudo-languages
+  // alongside the real track — only the "-orig" suffixed key marks the
+  // actual untranslated auto-generated track, so only those are surfaced.
+  const auto = Object.keys(info.automatic_captions ?? {})
+    .filter((lang) => lang.endsWith("-orig"))
+    .map((lang) => lang.slice(0, -"-orig".length));
+
+  return [
+    ...manual.map((language) => ({ language, kind: "manual" as const })),
+    ...auto.map((language) => ({ language, kind: "auto" as const })),
+  ];
 }
 
 /**
@@ -196,18 +241,36 @@ export class CaptionsUnavailableError extends Error {}
 
 /** Fetches captions for `lang` (preferring manual over auto) and returns the raw VTT text. */
 export async function fetchCaptionsVtt(url: string, lang: string): Promise<string> {
-  const player = await fetchPlayerResponseTv(extractVideoId(url));
-  const tracks = player.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? [];
+  const bin = await ensureYtDlpBinary();
+  const workDir = await mkdtemp(join(tmpdir(), "yt-captions-"));
+  try {
+    await execFileAsync(
+      bin,
+      [
+        "--skip-download",
+        "--write-subs",
+        "--write-auto-subs",
+        "--sub-langs",
+        lang,
+        "--sub-format",
+        "vtt",
+        "-o",
+        join(workDir, "%(id)s"),
+        ...ytDlpCommonArgs(),
+        url,
+      ],
+      { maxBuffer: 32 * 1024 * 1024 },
+    );
 
-  const track =
-    tracks.find((t) => t.languageCode === lang && t.kind !== "asr") ?? tracks.find((t) => t.languageCode === lang);
-  if (!track) {
-    throw new CaptionsUnavailableError(`no captions available for language "${lang}"`);
+    // yt-dlp exits 0 and writes nothing when the language genuinely has no
+    // track, rather than erroring — that's the CaptionsUnavailableError case.
+    const files = await readdir(workDir);
+    const vttFile = files.find((f) => f.endsWith(".vtt"));
+    if (!vttFile) {
+      throw new CaptionsUnavailableError(`no captions available for language "${lang}"`);
+    }
+    return await readFile(join(workDir, vttFile), "utf8");
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
   }
-
-  // baseUrl is signed/scoped for the TV client that requested it, so the
-  // matching TV user agent is used here too rather than the desktop one.
-  const res = await fetchWithUserAgent(`${track.baseUrl}&fmt=vtt`, TV_USER_AGENT);
-  if (!res.ok) throw new Error(`youtube: failed to fetch captions (${res.status})`);
-  return res.text();
 }
